@@ -7,14 +7,17 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx"; 
 
-export default function HistorialPagos() {
+interface HistorialPagosProps {
+  refreshKey?: number;
+}
+
+export default function HistorialPagos({ refreshKey = 0 }: HistorialPagosProps) {
   const [pagos, setPagos] = useState<any[]>([]);
   const [vencimientos, setVencimientos] = useState<any[]>([]);
   const [loadingPagos, setLoadingPagos] = useState(true);
   const [loadingVencimientos, setLoadingVencimientos] = useState(true);
   const [isExpanded, setIsExpanded] = useState(false);
   
-  // Nuevo estado para controlar qué pestaña se muestra
   const [vistaActiva, setVistaActiva] = useState<"historial" | "proximos">("proximos");
   
   const [searchTerm, setSearchTerm] = useState("");
@@ -38,6 +41,16 @@ export default function HistorialPagos() {
       if (vistaActiva === "proximos" && vencimientos.length === 0) fetchVencimientos();
     }
   }, [isExpanded, vistaActiva]);
+
+  // 🔥 REFRESCO AUTOMÁTICO AL EDITAR SUSCRIPCIÓN, PLAN O ELIMINAR CUENTA DESDE ADMIN
+  useEffect(() => {
+    if (refreshKey > 0) {
+      fetchVencimientos();
+      if (vistaActiva === "historial" || pagos.length > 0) {
+        fetchPagos();
+      }
+    }
+  }, [refreshKey]);
 
   const fetchPagos = async () => {
     setLoadingPagos(true);
@@ -206,6 +219,7 @@ export default function HistorialPagos() {
     const est = estado?.toLowerCase() || "";
     if (est === "approved" || est === "autorizado" || est === "authorized") return <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 w-fit"><CheckCircle2 size={12}/> Aprobado</span>;
     if (est === "rejected" || est === "cancelado" || est === "cancelled") return <span className="bg-red-500/10 text-red-400 border border-red-500/20 px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 w-fit"><XCircle size={12}/> {est}</span>;
+    if (est === "paused") return <span className="bg-orange-500/10 text-orange-400 border border-orange-500/20 px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 w-fit"><Clock size={12}/> Pausado</span>;
     if (est === "trial") return <span className="bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 w-fit"><Clock size={12}/> Trial (Prueba)</span>;
     return <span className="bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 w-fit"><Clock size={12}/> {estado || "Pendiente"}</span>;
   };
@@ -295,9 +309,6 @@ export default function HistorialPagos() {
             </div>
 
           {vistaActiva === "historial" ? (
-            // ============================================
-            // VISTA 1: HISTORIAL DE PAGOS (Lo que ya tenías)
-            // ============================================
             loadingPagos ? (
                 <div className="flex justify-center py-12"><Loader2 className="animate-spin text-gray-500 w-8 h-8" /></div>
             ) : pagos.length === 0 ? (
@@ -420,9 +431,6 @@ export default function HistorialPagos() {
                 </>
             )
           ) : (
-            // ============================================
-            // VISTA 2: PRÓXIMOS VENCIMIENTOS (Lo nuevo)
-            // ============================================
             loadingVencimientos ? (
                 <div className="flex justify-center py-12"><Loader2 className="animate-spin text-gray-500 w-8 h-8" /></div>
             ) : vencimientos.length === 0 ? (

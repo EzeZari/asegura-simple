@@ -18,6 +18,14 @@ import { useAuthStore } from "@/store/authStore";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
+const normalizarEstadoSuscripcion = (estado?: string) => {
+  const est = (estado || "pendiente").toLowerCase().trim();
+  if (est === "approved" || est === "authorized") return "autorizado";
+  if (est === "in_process") return "en_proceso";
+  if (est === "cancelled") return "cancelado";
+  return est;
+};
+
 export default function AdminDashboard() {
   const router = useRouter();
   
@@ -30,6 +38,7 @@ export default function AdminDashboard() {
   });
   
   const [isCuentasExpanded, setIsCuentasExpanded] = useState(true);
+  const [refreshFinanceKey, setRefreshFinanceKey] = useState(0);
 
   // 🔥 MEMORIA DEL PANEL DE CUENTAS
   useEffect(() => {
@@ -130,7 +139,6 @@ export default function AdminDashboard() {
     }
   };
 
-  // 🔥 IMPERSONATE CORREGIDO: ruta correcta, apertura síncrona sin bloqueo de pop-up y estado completo en Zustand
   const handleImpersonate = async (agencia: any) => {
     const nuevaPestana = window.open("", "_blank");
     if (nuevaPestana) {
@@ -192,6 +200,7 @@ export default function AdminDashboard() {
       });
       if (!res.ok) throw new Error("Error al actualizar el plan");
       await fetchData();
+      setRefreshFinanceKey((prev) => prev + 1);
       setToast({ show: true, msg: "Plan actualizado con éxito" });
       setModalOpen(false);
     } catch (error) {
@@ -211,12 +220,14 @@ export default function AdminDashboard() {
         headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
         body: JSON.stringify(subData)
       });
-      if (!res.ok) throw new Error("Error al actualizar la suscripción");
-      await fetchData(); 
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Error al actualizar la suscripción");
+      await fetchData();
+      setRefreshFinanceKey((prev) => prev + 1);
       setToast({ show: true, msg: "Suscripción actualizada correctamente" });
       setEditSubModalOpen(false);
-    } catch (error) {
-      setToast({ show: true, msg: "Hubo un error al actualizar la suscripción" });
+    } catch (error: any) {
+      setToast({ show: true, msg: error.message || "Hubo un error al actualizar la suscripción" });
     } finally {
       setIsUpdatingSub(false);
     }
@@ -230,6 +241,7 @@ export default function AdminDashboard() {
       const res = await fetch(`${API_URL}/api/admin/agencias/${agenciaAEliminar.id}`, { method: "DELETE", headers: { "Authorization": `Bearer ${token}` } });
       if (!res.ok) throw new Error((await res.json()).error || "Error al eliminar la cuenta");
       await fetchData();
+      setRefreshFinanceKey((prev) => prev + 1);
       setToast({ show: true, msg: "Cuenta eliminada permanentemente del sistema" });
       setDeleteModalOpen(false);
     } catch (error: any) {
@@ -272,7 +284,7 @@ export default function AdminDashboard() {
 
         <GestorDescuentos />
 
-        <HistorialPagos />
+        <HistorialPagos refreshKey={refreshFinanceKey} />
 
         <div className="bg-gray-900 border border-gray-800 rounded-3xl p-6 md:p-8 shadow-2xl flex flex-col transition-all duration-300 mt-2">
           <div 
@@ -310,7 +322,12 @@ export default function AdminDashboard() {
                 onModificarPlan={(a) => { setAgenciaSeleccionada(a); setPlanSeleccionado(a.plan || "GRATUITO"); setModalOpen(true); }}
                 onEditarSuscripcion={(a) => {
                   setAgenciaSeleccionada(a);
-                  setSubData({ estado: a.suscripcion?.estado || "pendiente", fechaVencimiento: a.suscripcion?.fechaVencimiento ? new Date(a.suscripcion.fechaVencimiento).toISOString().split('T')[0] : "" });
+                  setSubData({
+                    estado: normalizarEstadoSuscripcion(a.suscripcion?.estado),
+                    fechaVencimiento: a.suscripcion?.fechaVencimiento
+                      ? new Date(a.suscripcion.fechaVencimiento).toISOString().split('T')[0]
+                      : ""
+                  });
                   setEditSubModalOpen(true);
                 }}
                 onEliminarCuenta={(a) => { setAgenciaAEliminar(a); setDeleteModalOpen(true); }}

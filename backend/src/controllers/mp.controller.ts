@@ -40,13 +40,11 @@ export const crearSuscripcion = async (req: any, res: any) => {
     let precioFinal = planSeleccionado.price;
     let tituloPlan = planSeleccionado.title;
 
-    // 🔥 NUEVO: BUSCAMOS EL CUPÓN EN LA BASE DE DATOS
     if (codigoDescuento) {
       const cuponDb = await prisma.descuento.findUnique({
         where: { codigo: codigoDescuento.trim().toUpperCase() }
       });
 
-      // Verificamos que exista y que el Admin lo tenga activado
       if (cuponDb && cuponDb.activo) {
         const rebaja = cuponDb.porcentaje;
         precioFinal = Math.round(precioFinal - (precioFinal * rebaja));
@@ -143,14 +141,20 @@ export const webhookMercadoPago = async (req: Request, res: Response): Promise<v
           await prisma.user.update({ where: { id: user.id }, data: { plan: planNombre as any } });
           const fechaVencimiento = new Date();
           fechaVencimiento.setDate(fechaVencimiento.getDate() + 30);
+          fechaVencimiento.setUTCHours(12, 0, 0, 0);
+
           await prisma.suscripcion.upsert({
             where: { userId: user.id },
             update: { mpPreapprovalId: suscripcionMP.id, estado: "autorizado", fechaVencimiento },
             create: { userId: user.id, mpPreapprovalId: suscripcionMP.id, estado: "autorizado", fechaVencimiento }
           });
         } else if (suscripcionMP.status === 'cancelled' || suscripcionMP.status === 'paused') {
-          await prisma.suscripcion.update({
-            where: { userId: user.id },
+          // Solo pausa o cancela si coincide con la suscripción activa actual (evita que suscripciones viejas pisen la nueva)
+          await prisma.suscripcion.updateMany({
+            where: {
+              userId: user.id,
+              mpPreapprovalId: suscripcionMP.id,
+            },
             data: { estado: suscripcionMP.status }
           });
         }
@@ -179,12 +183,15 @@ export const webhookMercadoPago = async (req: Request, res: Response): Promise<v
       }
 
       if (user) {
-        const pagoExistente = await prisma.pago.findUnique({ where: { mpPagoId: infoPago.id?.toString() } });
+        const mpPagoId = infoPago.id?.toString() || data.id.toString();
+        const pagoExistente = await prisma.pago.findUnique({ where: { mpPagoId } });
+        const yaEstabaAprobado = pagoExistente?.estado === 'approved';
+
         if (!pagoExistente) {
           await prisma.pago.create({
             data: {
               userId: user.id,
-              mpPagoId: infoPago.id?.toString() || data.id.toString(),
+              mpPagoId,
               monto: infoPago.transaction_amount || 0,
               moneda: infoPago.currency_id || "ARS",
               estado: infoPago.status || "desconocido",
@@ -193,8 +200,40 @@ export const webhookMercadoPago = async (req: Request, res: Response): Promise<v
           });
         } else {
           await prisma.pago.update({
-            where: { mpPagoId: infoPago.id?.toString() },
+            where: { mpPagoId },
             data: { estado: infoPago.status || pagoExistente.estado }
+          });
+        }
+
+        // Si entra un pago aprobado nuevo, reactiva la suscripción (limpia estados "paused"/"pendiente") y extiende 30 días
+        if (infoPago.status === 'approved' && !yaEstabaAprobado) {
+          const fechaBase = infoPago.date_approved ? new Date(infoPago.date_approved) : new Date();
+          const nuevaFechaVencimiento = new Date(fechaBase);
+          nuevaFechaVencimiento.setDate(nuevaFechaVencimiento.getDate() + 30);
+          nuevaFechaVencimiento.setUTCHours(12, 0, 0, 0);
+
+          const suscripcionActual = await prisma.suscripcion.findUnique({
+            where: { userId: user.id }
+          });
+
+          const fechaFinal =
+            suscripcionActual?.fechaVencimiento &&
+            new Date(suscripcionActual.fechaVencimiento) > nuevaFechaVencimiento
+              ? suscripcionActual.fechaVencimiento
+              : nuevaFechaVencimiento;
+
+          await prisma.suscripcion.upsert({
+            where: { userId: user.id },
+            update: {
+              estado: "autorizado",
+              fechaVencimiento: fechaFinal,
+            },
+            create: {
+              userId: user.id,
+              mpPreapprovalId: `pago_${mpPagoId}`,
+              estado: "autorizado",
+              fechaVencimiento: fechaFinal,
+            }
           });
         }
       }

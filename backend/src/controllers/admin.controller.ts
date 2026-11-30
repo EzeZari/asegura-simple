@@ -57,10 +57,19 @@ export const updateSuscripcionManual = async (req: Request, res: Response): Prom
   try {
     const { id } = req.params;
     const { estado, fechaVencimiento } = req.body;
-    const fechaValida = fechaVencimiento ? new Date(fechaVencimiento) : new Date(new Date().setFullYear(new Date().getFullYear() + 1));
-    const estadosPermitidos = ['pendiente', 'autorizado', 'en_proceso', 'cancelado', 'trial', 'authorized', 'approved', 'in_process', 'cancelled', 'paused', 'rejected'];
+    const estadoNormalizado = String(estado || '').trim().toLowerCase();
 
-    if (!estadosPermitidos.includes(estado)) {
+    // Mediodía UTC para evitar que en horario argentino (UTC-3) retroceda 1 día
+    const fechaValida = fechaVencimiento
+      ? new Date(`${String(fechaVencimiento).split('T')[0]}T12:00:00.000Z`)
+      : new Date(new Date().setFullYear(new Date().getFullYear() + 1));
+
+    const estadosPermitidos = [
+      'pendiente', 'autorizado', 'en_proceso', 'cancelado', 'trial',
+      'authorized', 'approved', 'in_process', 'cancelled', 'paused', 'rejected'
+    ];
+
+    if (!estadosPermitidos.includes(estadoNormalizado)) {
       res.status(400).json({ error: `El estado "${estado}" no es válido.` });
       return;
     }
@@ -70,11 +79,17 @@ export const updateSuscripcionManual = async (req: Request, res: Response): Prom
     if (suscripcionExistente) {
       await prisma.suscripcion.update({
         where: { id: suscripcionExistente.id },
-        data: { estado: estado, fechaVencimiento: fechaValida }
+        data: { estado: estadoNormalizado, fechaVencimiento: fechaValida }
       });
     } else {
       await prisma.suscripcion.create({
-        data: { userId: Number(id), estado: estado, fechaInicio: new Date(), fechaVencimiento: fechaValida, mpPreapprovalId: `manual_${Date.now()}` }
+        data: {
+          userId: Number(id),
+          estado: estadoNormalizado,
+          fechaInicio: new Date(),
+          fechaVencimiento: fechaValida,
+          mpPreapprovalId: `manual_${Date.now()}`
+        }
       });
     }
     res.json({ message: 'Suscripción manual actualizada con éxito.' });
@@ -126,7 +141,6 @@ export const updateComunicadoGlobal = async (req: Request, res: Response): Promi
   }
 };
 
-// 🔥 IMPERSONATE CORREGIDO: incluye suscripción, plan, jefeId y mismos datos que login normal
 export const impersonateUser = async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
